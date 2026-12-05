@@ -383,7 +383,6 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
       arch_packages += ["parallel"]
       arch_packages += ["flatpak"]
       arch_packages += ["pacman-contrib"]
-      user_packages += ["xurls"]
       arch_packages += ["wl-clipboard"]
       arch_packages += ["wgetpaste"]
       arch_packages += ["dotool"]
