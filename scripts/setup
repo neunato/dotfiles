@@ -417,7 +417,6 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
       arch_packages += ["python-pip"]
       arch_packages += ["deno"]
       arch_packages += ["nodejs"]
-      user_packages += ["volta-bin"]
       arch_packages += ["npm"]
       arch_packages += ["rustup"]
       arch_packages += ["go"]

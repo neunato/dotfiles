@@ -11,7 +11,6 @@ XDG_CONFIG_DIRS="/etc/xdg"
 PYTHON_HISTORY="$XDG_DATA_HOME/.python_history"
 NODE_REPL_HISTORY="$XDG_DATA_HOME/.node_repl_history"
 NPM_CONFIG_USERCONFIG="$XDG_CONFIG_HOME/npm/npmrc"
-VOLTA_HOME="$HOME/.volta"
 DOCKER_CONFIG="$XDG_CONFIG_HOME/docker"
 AWS_SHARED_CREDENTIALS_FILE="$XDG_CONFIG_HOME/aws/credentials"
 AWS_CONFIG_FILE="$XDG_CONFIG_HOME/aws/config"
@@ -26,7 +25,7 @@ SSH_ASKPASS_REQUIRE="force"
 
 case ":$PATH:" in
    *":$HOME/scripts:"*) ;;
-   *) PATH="$VOLTA_HOME/bin:$PATH:$HOME/scripts" ;;
+   *) PATH="$PATH:$HOME/scripts" ;;
 esac
 
 if [ -n "$DISPLAY" ]; then
