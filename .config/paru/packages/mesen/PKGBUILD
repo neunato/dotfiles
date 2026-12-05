@@ -1,0 +1,35 @@
+pkgname=mesen
+pkgver=0
+pkgrel=1
+pkgdesc="Multi-system emulator (NES, SNES, GB, GBA, PCE, SMS/GG, WS)"
+arch=('x86_64')
+url="https://github.com/neunato/aur-mesen-ce"
+license=('GPL-3.0-only')
+depends=(libevdev sdl2)
+makedepends=(dotnet-sdk-10.0 git zip clang coreutils)
+options=(!strip !debug)
+source=("$pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+   cd "$pkgname"
+   git describe --long --abbrev=7 --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+prepare() {
+   cd "$pkgname"
+   sed -i -e "s/Exec=Mesen/Exec=$pkgname/" -e "s/Icon=Mesen/Icon=$pkgname/" Linux/appimage/Mesen.desktop
+}
+
+build() {
+   cd "$pkgname"
+   make LTO=true SYSTEM_LIBEVDEV=true STATICLINK=false USE_AOT=true
+}
+
+package() {
+   cd "$pkgname"
+   install -Dm755 bin/linux-x64/Release/linux-x64/publish/Mesen "$pkgdir/usr/bin/$pkgname"
+   install -Dm644 Linux/appimage/Mesen.desktop "$pkgdir/usr/share/applications/$pkgname.desktop"
+   install -Dm644 Linux/appimage/Mesen.48x48.png "$pkgdir/usr/share/icons/$pkgname.png"
+   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

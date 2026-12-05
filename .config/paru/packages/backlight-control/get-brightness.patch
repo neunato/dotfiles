@@ -1,5 +1,5 @@
 diff --git a/backlight_control.c b/backlight_control.c
-index 2a04932..d0630e0 100644
+index ab3ee01..cc76aa9 100644
 --- a/backlight_control.c
 +++ b/backlight_control.c
 @@ -14,7 +14,7 @@
@@ -15,7 +15,7 @@ index 2a04932..d0630e0 100644
  }
  
  int main(int argc, char **argv) {
-+  	FILE *brightness = open_file(BACKLIGHT_DIR "brightness");
++  	FILE *brightness = open_file(BRIGHTNESS_FILE);
 +	int brightness_value = MIN_BRIGHTNESS;
 +	if (argc == 1) {
 +		fscanf(brightness, "%d", &brightness_value);
@@ -29,7 +29,7 @@ index 2a04932..d0630e0 100644
  		return EXIT_FAILURE;
  	}
  	int value = strtol(argv[1], NULL, 10);
--	FILE *brightness = open_file(BACKLIGHT_DIR "brightness");
+-	FILE *brightness = open_file(BRIGHTNESS_FILE);
 -	int brightness_value = MIN_BRIGHTNESS;
  	switch (argv[1][0]) {
  		case '+':

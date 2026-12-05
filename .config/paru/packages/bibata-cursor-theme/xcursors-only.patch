@@ -1,0 +1,47 @@
+--- a/build.sh
++++ b/build.sh
+@@ -57,44 +57,3 @@
+   PID=$!
+   wait $PID
+ done
+-
+-# Building Bibata Windows binaries
+-for key in "${!names[@]}"; do
+-  comment="${names[$key]}"
+-  cfg_path=$(get_config_path "$key")
+-
+-  ctgen "$cfg_path/win_rg.build.toml" -d "bitmaps/$key" -n "$key-Regular" -c "$comment Windows Cursors" &
+-  ctgen "$cfg_path/win_lg.build.toml" -d "bitmaps/$key" -n "$key-Large" -c "$comment Windows Cursors" &
+-  ctgen "$cfg_path/win_xl.build.toml" -d "bitmaps/$key" -n "$key-Extra-Large" -c "$comment Windows Cursors" &
+-  PID=$!
+-  wait $PID
+-done
+-
+-# Compressing Binaries
+-mkdir -p bin
+-cd themes || exit
+-
+-for key in "${!names[@]}"; do
+-  tar -cJvf "../bin/${key}.tar.xz" "${key}" &
+-  PID=$!
+-  wait $PID
+-done
+-
+-# Compressing Bibata.tar.xz
+-cp ../LICENSE .
+-tar -cJvf "../bin/Bibata.tar.xz" --exclude="*-Windows" . &
+-PID=$!
+-wait $PID
+-
+-# Compressing Bibata-*-Windows
+-for key in "${!names[@]}"; do
+-  zip -rv "../bin/${key}-Windows.zip" "${key}-Small-Windows" "${key}-Regular-Windows" "${key}-Large-Windows" "${key}-Extra-Large-Windows" &
+-  PID=$!
+-  wait $PID
+-done
+-
+-cd ..
+-
+-# Copying License File for 'bitmaps'
+-cp LICENSE bitmaps/
+-zip -rv bin/bitmaps.zip bitmaps

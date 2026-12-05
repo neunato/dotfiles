@@ -134,6 +134,7 @@ def setup_system():
          git config --global init.defaultBranch master
          git init
          git config core.hooksPath .hooks
+         git config filter.pkgver.clean 'sed -E "s/^pkgver=.*/pkgver=0/"'
          git remote add g {github_repo_url(dotfiles_repo)}
          git fetch g
          git reset --hard g/master
@@ -353,17 +354,17 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
       arch_packages += ["wlsunset"]
       arch_packages += ["wev"]
       if backlight_exists():
-         user_packages += ["backlight_control"]
+         user_packages += ["backlight-control"]
 
       # wayland
-      user_packages += ["niri-tearing-git"]
+      user_packages += ["niri-git"]
       arch_packages += ["xwayland-satellite"]
-      user_packages += ["yambar-git"]
+      user_packages += ["yambar"]
       deps_packages += ["xcb-util-errors", "libmpdclient"]
       arch_packages += ["waylock"]
       arch_packages += ["swayidle"]
       arch_packages += ["swaybg"]
-      user_packages += ["sway-audio-idle-inhibit-git"]
+      user_packages += ["sway-audio-idle-inhibit"]
 
       # default applications
       arch_packages += ["perl-file-mimeinfo"]
@@ -383,12 +384,10 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
       arch_packages += ["parallel"]
       arch_packages += ["flatpak"]
       arch_packages += ["pacman-contrib"]
-      user_packages += ["xurls"]
       arch_packages += ["wl-clipboard"]
       arch_packages += ["wgetpaste"]
-      arch_packages += ["dotool"]
+      user_packages += ["dotool"]
       arch_packages += ["moreutils"]
-      user_packages += ["ycwd-git"]
       arch_packages += ["ncdu"]
       arch_packages += ["ddcutil"]
       arch_packages += ["mako"]
@@ -417,16 +416,17 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
       arch_packages += ["python-pip"]
       arch_packages += ["deno"]
       arch_packages += ["nodejs"]
-      user_packages += ["volta-bin"]
       arch_packages += ["npm"]
       arch_packages += ["rustup"]
       arch_packages += ["go"]
       arch_packages += ["meson"]
       arch_packages += ["docker"]
       arch_packages += ["docker-compose"]
+      arch_packages += ["docker-buildx"]
       user_packages += ["claude-code"]
       arch_packages += ["github-cli"]
       arch_packages += ["aws-cli"]
+      arch_packages += ["mono"]
 
       # window applications
       arch_packages += ["foot"]
@@ -464,8 +464,10 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
       arch_packages += ["adobe-source-han-sans-cn-fonts"]
       arch_packages += ["adobe-source-han-sans-jp-fonts"]
       arch_packages += ["adobe-source-han-sans-kr-fonts"]
-      user_packages += ["candy-icons-git"]
-      user_packages += ["bibata-cursor-theme-bin"]
+      user_packages += ["candy-icons"]
+      user_packages += ["bibata-cursor-theme"]
+
+      # arch_packages += ["strace"]
 
       # disable initramfs hook and git ssh
       def pre_install():
@@ -495,6 +497,7 @@ def setup_packages(username, reinstall=False, skip_install=False, graphics=None)
          try:
             visudo(f"{username} ALL=(ALL:ALL) NOPASSWD: /usr/bin/paru, /usr/bin/pacman", append=True)
             run_as(username, "paru -Syu --devel --noconfirm")
+            run_as(username, "paru -S --aur --noconfirm --skipreview --asexplicit --needed paru")
             run_as(username, f"paru -S --useask --ask 4 --noconfirm --skipreview --asexplicit {"" if reinstall else "--needed"} {shlex.join(arch_packages)} {shlex.join(user_packages)}")
             run_as(username, f"paru -S --useask --ask 4 --noconfirm --asdeps                  {"" if reinstall else "--needed"} {shlex.join(deps_packages)}")
          except:
