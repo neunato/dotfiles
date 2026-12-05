@@ -1,0 +1,13 @@
+#!/bin/dash
+
+pid=$1
+cwd=$HOME
+
+while [ -n "$pid" ]; do
+   if [ "$(ps -o tty= -p "$pid")" != "?" ]; then
+      cwd=$(readlink "/proc/$pid/cwd")
+   fi
+   pid=$(pgrep -P "$pid" | tail -n1)
+done
+
+echo "$cwd"
