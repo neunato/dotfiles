@@ -1,0 +1,26 @@
+pkgname=sway-audio-idle-inhibit
+pkgver=0
+pkgrel=1
+pkgdesc="Prevents swayidle from sleeping while any application is outputting or receiving audio"
+url="https://github.com/neunato/aur-sway-audio-idle-inhibit"
+arch=("x86_64" "aarch64" "armv7h")
+license=("GPL-3.0-only")
+depends=("systemd-libs" "libpulse")
+makedepends=("meson" "git")
+conflicts=("sway-audio-idle-inhibit-git")
+source=("$pkgname::git+$url.git")
+sha256sums=("SKIP")
+
+pkgver() {
+   cd "$pkgname"
+   git describe --long --abbrev=7 --tags | sed "s/^v//;s/\([^-]*-g\)/r\1/;s/-/./g"
+}
+
+build() {
+   arch-meson "$pkgname" build
+   ninja -C build
+}
+
+package() {
+   DESTDIR="$pkgdir" meson install -C build
+}
