@@ -125,6 +125,7 @@ layout {
    center-focused-column "never"
    always-center-single-column
    empty-workspace-above-first
+   fill-empty-space
    background-color "transparent"
 
    default-column-width {

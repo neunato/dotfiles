@@ -1,0 +1,887 @@
+diff --git a/docs/wiki/Configuration:-Layout.md b/docs/wiki/Configuration:-Layout.md
+index f769b7bd..9db467e0 100644
+--- a/docs/wiki/Configuration:-Layout.md
++++ b/docs/wiki/Configuration:-Layout.md
+@@ -9,6 +9,7 @@ layout {
+     gaps 16
+     center-focused-column "never"
+     always-center-single-column
++    fill-empty-space
+     empty-workspace-above-first
+     default-column-display "tabbed"
+     background-color "#003300"
+@@ -143,6 +144,18 @@ layout {
+ }
+ ```
+ 
++### `fill-empty-space`
++
++If set, niri will scroll the view to avoid leaving empty space on screen when there are more columns off-screen. Whenever the content that fills the view shrinks — closing a window, moving it to another workspace or output, floating it, exiting fullscreen or resizing a column narrower — the view scrolls to eliminate empty space.
++
++Note that the `center-focused-column "always"` option takes precedence.
++
++```kdl
++layout {
++    fill-empty-space
++}
++```
++
+ ### `empty-workspace-above-first`
+ 
+ <sup>Since: 25.01</sup>
+diff --git a/niri-config/src/layout.rs b/niri-config/src/layout.rs
+index dad95205..69c84961 100644
+--- a/niri-config/src/layout.rs
++++ b/niri-config/src/layout.rs
+@@ -19,6 +19,7 @@ pub struct Layout {
+     pub preset_window_heights: Vec<PresetSize>,
+     pub center_focused_column: CenterFocusedColumn,
+     pub always_center_single_column: bool,
++    pub fill_empty_space: bool,
+     pub empty_workspace_above_first: bool,
+     pub default_column_display: ColumnDisplay,
+     pub gaps: f64,
+@@ -43,6 +44,7 @@ impl Default for Layout {
+             default_column_width: Some(PresetSize::Proportion(0.5)),
+             center_focused_column: CenterFocusedColumn::Never,
+             always_center_single_column: false,
++            fill_empty_space: false,
+             empty_workspace_above_first: false,
+             default_column_display: ColumnDisplay::Normal,
+             gaps: 16.,
+@@ -68,6 +70,7 @@ impl MergeWith<LayoutPart> for Layout {
+             tab_indicator,
+             insert_hint,
+             always_center_single_column,
++            fill_empty_space,
+             empty_workspace_above_first,
+             gaps,
+         );
+@@ -120,6 +123,8 @@ pub struct LayoutPart {
+     #[knuffel(child)]
+     pub always_center_single_column: Option<Flag>,
+     #[knuffel(child)]
++    pub fill_empty_space: Option<Flag>,
++    #[knuffel(child)]
+     pub empty_workspace_above_first: Option<Flag>,
+     #[knuffel(child, unwrap(argument, str))]
+     pub default_column_display: Option<ColumnDisplay>,
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index a89ee6e9..0210b253 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1969,6 +1969,7 @@ mod tests {
+                 ],
+                 center_focused_column: OnOverflow,
+                 always_center_single_column: false,
++                fill_empty_space: false,
+                 empty_workspace_above_first: false,
+                 default_column_display: Tabbed,
+                 gaps: 8.0,
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index 090149c0..2a7c4098 100644
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -595,9 +595,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         };
+ 
+         let target_x = target_x.unwrap_or_else(|| self.target_view_pos());
+-
+-        let new_offset =
+-            compute_new_view_offset(target_x + area.loc.x, area.size.w, col_x, width, padding);
++        let content_right = self.column_x(self.columns.len()) - self.options.layout.gaps;
++        let new_offset = compute_new_view_offset(
++            target_x + area.loc.x,
++            area.size.w,
++            col_x,
++            width,
++            padding,
++            content_right,
++            self.options.layout.fill_empty_space,
++        );
+ 
+         // Non-fullscreen windows are always offset at least by the working area position.
+         new_offset - area.loc.x
+@@ -1237,6 +1244,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+ 
+         let view_config = anim_config.unwrap_or(self.options.animations.horizontal_view_movement.0);
+ 
++        let mut move_view = self.options.layout.fill_empty_space;
++
+         if column_idx < self.active_column_idx {
+             // A column to the left was removed; preserve the current position.
+             // FIXME: preserve activate_prev_column_on_removal.
+@@ -1258,12 +1267,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+                     prev_offset,
+                     view_config,
+                 );
+-                self.animate_view_offset_to_column_with_config(
+-                    None,
+-                    self.active_column_idx,
+-                    None,
+-                    view_config,
+-                );
++
++                move_view = true;
+             }
+         } else {
+             self.activate_column_with_anim_config(
+@@ -1272,6 +1277,15 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+             );
+         }
+ 
++        if move_view {
++            self.animate_view_offset_to_column_with_config(
++                None,
++                self.active_column_idx,
++                None,
++                view_config,
++            );
++        }
++
+         column
+     }
+ 
+@@ -1365,6 +1379,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+             }
+         }
+ 
++        let mut move_view = false;
++        let mut unfullscreen_offset = None;
++
+         if col_idx == self.active_column_idx {
+             // If offset == 0, then don't mess with the view or the gesture. Some clients (Firefox,
+             // Chromium, Electron) currently don't commit after the ack of a configure that drops
+@@ -1405,35 +1422,49 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+             // will unfullscreen one by one, and the column width will shrink only when the
+             // last tile unfullscreens. This is when we want to restore the view offset,
+             // otherwise it will immediately reset back by the animate_view_offset below.
+-            let unfullscreen_offset = if !was_normal && is_normal {
++            if !was_normal && is_normal {
+                 // Take the value unconditionally, even if the view is currently frozen by
+                 // a view gesture. It shouldn't linger around because it's only valid for this
+                 // particular unfullscreen.
+-                self.view_offset_to_restore.take()
++                unfullscreen_offset = self.view_offset_to_restore.take();
++            }
++
++            // With fill-empty-space, moving the view is not a no-op even when the column is
++            // already fully visible, so skip it for commits that didn't change anything. Otherwise
++            // a plain commit would undo an explicit center-column.
++            move_view = !self.options.layout.fill_empty_space
++                || offset != 0.
++                || was_normal != is_normal;
++        } else if self.options.layout.fill_empty_space && offset != 0. {
++            // Remove empty space when a non-active column changes width. This covers both
++            // resizes and fullscreen transitions.
++            move_view = true;
++        }
++
++        // We might need to move the view to ensure the resized window is still visible. But
++        // only do it when the view isn't frozen by an interactive resize or a view gesture.
++        if move_view && self.interactive_resize.is_none() && !self.view_offset.is_gesture() {
++            // Synchronize the horizontal view movement with the resize so that it looks nice.
++            // This is especially important for always-centered view.
++            let config = if ongoing_resize_anim {
++                self.options.animations.window_resize.anim
+             } else {
+-                None
++                self.options.animations.horizontal_view_movement.0
+             };
+ 
+-            // We might need to move the view to ensure the resized window is still visible. But
+-            // only do it when the view isn't frozen by an interactive resize or a view gesture.
+-            if self.interactive_resize.is_none() && !self.view_offset.is_gesture() {
+-                // Synchronize the horizontal view movement with the resize so that it looks nice.
+-                // This is especially important for always-centered view.
+-                let config = if ongoing_resize_anim {
+-                    self.options.animations.window_resize.anim
+-                } else {
+-                    self.options.animations.horizontal_view_movement.0
+-                };
+-
+-                // Restore the view offset upon unfullscreening if needed.
+-                if let Some(prev_offset) = unfullscreen_offset {
+-                    self.animate_view_offset_with_config(col_idx, prev_offset, config);
+-                }
+-
+-                // FIXME: we will want to skip the animation in some cases here to make continuously
+-                // resizing windows not look janky.
+-                self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
++            // Restore the view offset upon unfullscreening if needed.
++            if let Some(prev_offset) = unfullscreen_offset {
++                self.animate_view_offset_with_config(self.active_column_idx, prev_offset, config);
+             }
++
++            // FIXME: we will want to skip the animation in some cases here to make continuously
++            // resizing windows not look janky.
++            self.animate_view_offset_to_column_with_config(
++                None,
++                self.active_column_idx,
++                None,
++                config,
++            );
+         }
+     }
+ 
+@@ -5650,6 +5681,8 @@ fn compute_new_view_offset(
+     new_col_x: f64,
+     new_col_width: f64,
+     gaps: f64,
++    content_right: f64,
++    fill_empty_space: bool,
+ ) -> f64 {
+     // If the column is wider than the view, always left-align it.
+     if view_width <= new_col_width {
+@@ -5663,19 +5696,37 @@ fn compute_new_view_offset(
+     let new_x = new_col_x - padding;
+     let new_right_x = new_col_x + new_col_width + padding;
+ 
+-    // If the column is already fully visible, leave the view as is.
+-    if cur_x <= new_x && new_right_x <= cur_x + view_width {
+-        return -(new_col_x - cur_x);
++    let mut offset = if cur_x <= new_x && new_right_x <= cur_x + view_width {
++        // If the column is already fully visible, leave the view as is.
++        -(new_col_x - cur_x)
++    } else {
++        // Otherwise, prefer the alignment that results in less motion from the current position.
++        let dist_to_left = (cur_x - new_x).abs();
++        let dist_to_right = ((cur_x + view_width) - new_right_x).abs();
++        if dist_to_left <= dist_to_right {
++            -padding
++        } else {
++            -(view_width - padding - new_col_width)
++        }
++    };
++
++    // Don't leave empty space past the ends of the view: keep the view within the content, pulling
++    // off-screen columns in rather than showing a blank gap at either edge.
++    if fill_empty_space {
++        let view_left = new_col_x + offset;
++        let clips_left = 0. < view_left;
++        let clips_right = view_left + view_width < content_right;
++
++        // Only act when some content is actually off screen.
++        if clips_left || clips_right {
++            let min_view_left = -padding;
++            let max_view_left = f64::max(content_right - view_width + padding, min_view_left);
++            let clamped = view_left.clamp(min_view_left, max_view_left);
++            offset += clamped - view_left;
++        }
+     }
+ 
+-    // Otherwise, prefer the alignment that results in less motion from the current position.
+-    let dist_to_left = (cur_x - new_x).abs();
+-    let dist_to_right = ((cur_x + view_width) - new_right_x).abs();
+-    if dist_to_left <= dist_to_right {
+-        -padding
+-    } else {
+-        -(view_width - padding - new_col_width)
+-    }
++    offset
+ }
+ 
+ fn compute_working_area(
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 141ebf9b..09546634 100644
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -4570,6 +4570,582 @@ fn move_window_to_workspace_maximize_and_fullscreen() {
+     assert_eq!(win.pending_sizing_mode(), SizingMode::Normal);
+ }
+ 
++/// Create layout of `cols` columns `width` pixels wide on a 1280px output with the given layout
++/// settings.
++fn fill_empty_space_layout(
++    cols: usize,
++    width: i32,
++    fill_empty_space: bool,
++    layout: Option<niri_config::Layout>,
++) -> Layout<TestWindow> {
++    let mut ops = vec![Op::AddOutput(1)];
++    for id in 1..=cols {
++        ops.push(Op::AddWindow {
++            params: TestWindowParams::new(id),
++        });
++        ops.push(Op::SetColumnWidth(SizeChange::SetFixed(width)));
++        ops.push(Op::Communicate(id));
++    }
++
++    // Leave the last column focused, having focused away and back so that
++    // activate_prev_column_on_removal is cleared — otherwise removing the focused column would
++    // restore the pre-open view offset, independently of the fill-empty-space option.
++    if 1 < cols {
++        ops.push(Op::FocusColumn(cols - 1));
++    }
++    ops.push(Op::FocusColumn(cols));
++    ops.push(Op::CompleteAnimations);
++
++    let options = Options {
++        layout: niri_config::Layout {
++            fill_empty_space,
++            ..layout.unwrap_or_default()
++        },
++        ..Default::default()
++    };
++    check_ops_with_options(options, ops)
++}
++
++fn view_pos(layout: &Layout<TestWindow>) -> f64 {
++    layout.active_workspace().unwrap().scrolling().view_pos()
++}
++
++#[test]
++fn fill_empty_space_close_last_focused() {
++    let close = [Op::CloseWindow(5), Op::CompleteAnimations];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, close.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, close);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_close_last_unfocused() {
++    let close = [
++        Op::FocusColumn(4),
++        Op::CloseWindow(5),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, close.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, close);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_close_first_unfocused() {
++    // Move focus to the far left, so the leftmost column is visible when it is closed.
++    let focus = [
++        Op::FocusColumn(1),
++        Op::FocusColumn(2),
++        Op::CompleteAnimations,
++    ];
++    let close = [Op::CloseWindow(1), Op::CompleteAnimations];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, focus.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, close.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-432");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, focus);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, close);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++}
++
++#[test]
++fn fill_empty_space_move_last_focused() {
++    let move_away = [
++        Op::MoveWindowToWorkspaceDown(true),
++        Op::FocusWorkspaceUp,
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, move_away.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, move_away);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_move_last_unfocused() {
++    let move_away = [
++        Op::FocusColumn(4),
++        Op::MoveWindowToWorkspace {
++            window_id: Some(5),
++            workspace_idx: 1,
++        },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, move_away.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, move_away);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_move_first_unfocused() {
++    // Move focus to the far left, so the leftmost column is visible when it is moved away.
++    let setup = [
++        Op::AddOutput(2),
++        Op::FocusColumn(1),
++        Op::FocusColumn(2),
++        Op::CompleteAnimations,
++    ];
++    let move_away = [
++        Op::MoveWindowToOutput {
++            window_id: Some(1),
++            output_id: 2,
++            target_ws_idx: None,
++        },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, setup.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, move_away.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-432");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, setup);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, move_away);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++}
++
++#[test]
++fn fill_empty_space_float_last_focused() {
++    let float = [
++        Op::ToggleWindowFloating { id: None },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, float.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, float);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_float_last_unfocused() {
++    let float = [
++        Op::FocusColumn(4),
++        Op::ToggleWindowFloating { id: Some(5) },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, float.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, float);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_float_first() {
++    // Move focus to the far left, so the leftmost column is visible when it is floated.
++    let focus = [
++        Op::FocusColumn(1),
++        Op::FocusColumn(2),
++        Op::CompleteAnimations,
++    ];
++    let float = [
++        Op::ToggleWindowFloating { id: Some(1) },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, focus.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, float.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-432");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, focus);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, float);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++}
++
++#[test]
++fn fill_empty_space_consume_last() {
++    let consume = [
++        Op::FocusColumn(4),
++        Op::ConsumeWindowIntoColumn,
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, consume.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, consume);
++    insta::assert_snapshot!(view_pos(&layout), @"384");
++}
++
++#[test]
++fn fill_empty_space_consume_first() {
++    let focus = [
++        Op::FocusColumn(1),
++        Op::FocusColumn(2),
++        Op::CompleteAnimations,
++    ];
++    let consume = [
++        Op::ConsumeOrExpelWindowRight { id: Some(1) },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space where the window was.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, focus.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, consume.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-432");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, focus);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, consume);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++}
++
++#[test]
++fn fill_empty_space_unfullscreen_focused() {
++    // Fullscreening the active column stashes the view offset, and unfullscreening puts it back as
++    // long as nothing else moved the end of the strip in the meantime.
++    let fullscreen = [
++        Op::FullscreenWindow(5),
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++        Op::FullscreenWindow(5),
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, fullscreen.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, fullscreen);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++}
++
++#[test]
++fn fill_empty_space_unfullscreen_focused_after_content_shrank() {
++    // Same round trip, but the window shrinks while the fullscreen is up. That has no visible
++    // effect until it unfullscreens, at which point the strip is shorter than when the offset was
++    // stashed, causing the view to scroll. Resizing a non-active column yields the same result.
++    let fullscreen = [
++        Op::FullscreenWindow(5),
++        Op::Communicate(5),
++        Op::SetColumnWidth(SizeChange::SetFixed(200)),
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++    ];
++    let unfullscreen = [
++        Op::FullscreenWindow(5),
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: view restored to where it was, which now leaves some empty space to the right.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, fullscreen.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"1664");
++    check_ops_on_layout(&mut layout, unfullscreen.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, fullscreen);
++    insta::assert_snapshot!(view_pos(&layout), @"1664");
++    check_ops_on_layout(&mut layout, unfullscreen);
++    insta::assert_snapshot!(view_pos(&layout), @"600");
++}
++
++#[test]
++fn fill_empty_space_unfullscreen_unfocused_after_content_shrank() {
++    // Same round trip, but a window shrinks while the fullscreen is up. That has no visible
++    // effect until it unfullscreens, at which point the strip is shorter than when the offset was
++    // stashed, causing the view to scroll.
++    let fullscreen = [
++        Op::FullscreenWindow(5),
++        Op::Communicate(5),
++        Op::FocusColumn(4),
++        Op::SetColumnWidth(SizeChange::SetFixed(200)),
++        Op::Communicate(4),
++        Op::CompleteAnimations,
++    ];
++    let unfullscreen = [
++        Op::SetFullscreenWindow {
++            window: 5,
++            is_fullscreen: false,
++        },
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space that the fullscreen window was occupying.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, fullscreen.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"1232");
++    check_ops_on_layout(&mut layout, unfullscreen.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"1232");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, fullscreen);
++    insta::assert_snapshot!(view_pos(&layout), @"1232");
++    check_ops_on_layout(&mut layout, unfullscreen);
++    insta::assert_snapshot!(view_pos(&layout), @"600");
++}
++
++#[test]
++fn fill_empty_space_shrink_last_focused() {
++    // Narrowing a column frees space next to it.
++    let shrink = [
++        Op::SetColumnWidth(SizeChange::SetFixed(200)),
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space to the right of the narrowed column.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, shrink.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, shrink);
++    insta::assert_snapshot!(view_pos(&layout), @"600");
++}
++
++#[test]
++fn fill_empty_space_shrink_last_unfocused() {
++    // Narrowing a column frees space next to it.
++    let shrink = [
++        Op::FocusColumn(4),
++        Op::SetWindowWidth {
++            id: Some(5),
++            change: SizeChange::SetFixed(200),
++        },
++        Op::Communicate(5),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space to the right of the narrowed column.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, shrink.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, shrink);
++    insta::assert_snapshot!(view_pos(&layout), @"600");
++}
++
++#[test]
++fn fill_empty_space_shrink_last_interactive() {
++    // Same as above, but through an interactive resize. The view is deliberately left alone while
++    // the drag is in progress, so the fill only happens once the resize ends.
++    let drag = [
++        Op::InteractiveResizeBegin {
++            window: 5,
++            edges: ResizeEdge::RIGHT,
++        },
++        Op::InteractiveResizeUpdate {
++            window: 5,
++            dx: -200.,
++            dy: 0.,
++        },
++        Op::Communicate(5),
++        Op::InteractiveResizeEnd { window: 5 },
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space to the right of the narrowed column.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, drag.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, drag);
++    insta::assert_snapshot!(view_pos(&layout), @"600");
++}
++
++#[test]
++fn fill_empty_space_shrink_first() {
++    // Shrinking the first column on the left edge leaves a gap to the left.
++    let focus = [
++        Op::FocusColumn(1),
++        Op::FocusColumn(2),
++        Op::CompleteAnimations,
++    ];
++    let shrink = [
++        Op::SetWindowWidth {
++            id: Some(1),
++            change: SizeChange::SetFixed(200),
++        },
++        Op::Communicate(1),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space to the left of the narrowed column.
++    let mut layout = fill_empty_space_layout(5, 400, false, None);
++    check_ops_on_layout(&mut layout, focus.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, shrink.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-216");
++
++    // On: the view scrolls, leaving no empty space.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    check_ops_on_layout(&mut layout, focus);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++    check_ops_on_layout(&mut layout, shrink);
++    insta::assert_snapshot!(view_pos(&layout), @"-16");
++}
++
++#[test]
++fn fill_empty_space_center_focused_column_takes_precedence() {
++    // With center-focused-column "always" the focused column is centered, and that wins.
++    let config = niri_config::Layout {
++        center_focused_column: CenterFocusedColumn::Always,
++        ..Default::default()
++    };
++
++    let close = [Op::CloseWindow(5), Op::CompleteAnimations];
++
++    // Off: the focused column is centered.
++    let mut layout = fill_empty_space_layout(5, 400, false, Some(config.clone()));
++    insta::assert_snapshot!(view_pos(&layout), @"1224");
++    check_ops_on_layout(&mut layout, close.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"808");
++
++    // On: the focused column is centered.
++    let mut layout = fill_empty_space_layout(5, 400, true, Some(config));
++    insta::assert_snapshot!(view_pos(&layout), @"1224");
++    check_ops_on_layout(&mut layout, close);
++    insta::assert_snapshot!(view_pos(&layout), @"808");
++}
++
++#[test]
++fn fill_empty_space_center_single_column_keeps_view() {
++    // always-center-single-column parks a lone column in the middle of the view, leaving blank
++    // space on both sides deliberately. Adding a second column drops the centering, but both
++    // columns are still fully on screen — so there is no empty space to reclaim and the view
++    // must not jump.
++    let config = niri_config::Layout {
++        always_center_single_column: true,
++        ..Default::default()
++    };
++
++    let add_second = [
++        Op::AddWindow {
++            params: TestWindowParams::new(2),
++        },
++        Op::SetColumnWidth(SizeChange::SetFixed(400)),
++        Op::Communicate(2),
++        Op::CompleteAnimations,
++    ];
++
++    // Off: the view stays put, leaving empty space to the left.
++    let mut layout = fill_empty_space_layout(1, 400, false, Some(config.clone()));
++    insta::assert_snapshot!(view_pos(&layout), @"-440");
++    check_ops_on_layout(&mut layout, add_second.clone());
++    insta::assert_snapshot!(view_pos(&layout), @"-440");
++
++    // On: the view stays put, leaving empty space to the left.
++    let mut layout = fill_empty_space_layout(1, 400, true, Some(config));
++    insta::assert_snapshot!(view_pos(&layout), @"-440");
++    check_ops_on_layout(&mut layout, add_second);
++    insta::assert_snapshot!(view_pos(&layout), @"-440");
++}
++
++#[test]
++fn fill_empty_space_center_column_survives_commit() {
++    // center-column explicitly asks for empty space around the column — fill-empty-space must
++    // not undo it.
++    let mut layout = fill_empty_space_layout(5, 400, true, None);
++    insta::assert_snapshot!(view_pos(&layout), @"800");
++    check_ops_on_layout(&mut layout, [Op::CenterColumn, Op::CompleteAnimations]);
++    insta::assert_snapshot!(view_pos(&layout), @"1224");
++
++    layout.update_window(&5, None);
++    check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
++    insta::assert_snapshot!(view_pos(&layout), @"1224");
++}
++
+ #[test]
+ fn tabs_with_different_border() {
+     let ops = [
+@@ -4887,6 +5463,7 @@ prop_compose! {
+         tab_indicator in prop::option::of(arbitrary_tab_indicator()),
+         center_focused_column in prop::option::of(arbitrary_center_focused_column()),
+         always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
++        fill_empty_space in prop::option::of(any::<bool>().prop_map(Flag)),
+         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
+     ) -> niri_config::LayoutPart {
+         niri_config::LayoutPart {
+@@ -4894,6 +5471,7 @@ prop_compose! {
+             struts,
+             center_focused_column,
+             always_center_single_column,
++            fill_empty_space,
+             empty_workspace_above_first,
+             focus_ring,
+             border,

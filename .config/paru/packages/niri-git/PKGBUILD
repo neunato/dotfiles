@@ -20,8 +20,12 @@ optdepends=("fuzzel: application launcher similar to rofi drun mode"
 provides=("niri")
 conflicts=("niri" "niri-tearing-git")
 options=("!debug" "!lto" "!strip")
-source=("$pkgname::git+$url.git")
-b2sums=("SKIP")
+source=("$pkgname::git+$url.git"
+        "fill-empty-space.patch"
+        "skip-view-restore-on-close.patch")
+b2sums=("SKIP"
+        "1657df263c41fb1d147381eea5727fbb9b02b641bb25abb2da67509f5460889f36cf23e56aedd5f530df2f97d59b2b5b35ef24a36a27754f76f0d035d3e844fd"
+        "32f7acaa95bd6bb7736c9a255a662145f8da8ad8ca6ae247803364cbff2a0af073fbb17f7c98dc2be11dcd2aa8a9363822e8c404d200e16de40e2a51337f66da")
 
 pkgver() {
    cd "$pkgname"
@@ -30,6 +34,8 @@ pkgver() {
 
 prepare() {
    cd "$pkgname"
+   git apply "$srcdir/fill-empty-space.patch"
+   git apply "$srcdir/skip-view-restore-on-close.patch"
    export CARGO_HOME="$srcdir/$pkgname/.cargo"
    cargo fetch --locked --target "$(rustc -vV | sed -n "s/host: //p")"
 }
