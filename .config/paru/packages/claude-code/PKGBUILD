@@ -1,0 +1,60 @@
+pkgname=claude-code
+pkgver=0
+pkgrel=1
+pkgdesc="An agentic coding tool that lives in your terminal"
+arch=("x86_64" "aarch64")
+url="https://github.com/anthropics/claude-code"
+license=("LicenseRef-claude-code")
+depends=("bash")
+makedepends=("git" "jq")
+# Binary is a self-contained Bun executable with embedded JS/resources - stripping breaks it
+options=("!strip")
+optdepends=(
+   "git: allow Claude to use git"
+   "github-cli: interact with GitHub"
+   "glab: interact with GitLab"
+   "ripgrep: enhanced file search"
+   "tmux: agent team split panes"
+   "bubblewrap: sandboxing"
+   "socat: sandboxing"
+)
+source=("$pkgname::git+$url.git"
+        "cc-legal::https://code.claude.com/docs/en/legal-and-compliance.md")
+sha256sums=("SKIP"
+            "SKIP")
+
+pkgver() {
+   cd "$pkgname"
+   git describe --tags --abbrev=0 | sed "s/^v//"
+}
+
+prepare() {
+   local version platform base
+   version=$(git -C "$pkgname" describe --tags --abbrev=0)
+   case $CARCH in
+      x86_64) platform=linux-x64 ;;
+      aarch64) platform=linux-arm64 ;;
+   esac
+   base="https://downloads.claude.ai/claude-code-releases/${version#v}"
+   curl -fL -o claude "$base/$platform/claude"
+   echo "$(curl -fsS "$base/manifest.json" | jq -er ".platforms[\"$platform\"].checksum")  claude" | sha256sum -c
+}
+
+package() {
+   install -Dm755 "$srcdir/claude" "$pkgdir/opt/claude-code/bin/claude"
+
+   # Create wrapper script to disable upstream update paths, and to suppress the
+   # native-install health check. Claude Code expects the native installer layout
+   # (~/.local/bin/claude); since we install to /opt + /usr/bin it would otherwise
+   # warn on every startup: "claude command at ~/.local/bin/claude missing or broken".
+   install -dm755 "$pkgdir/usr/bin"
+   cat > "$pkgdir/usr/bin/claude" << "EOF"
+#!/bin/sh
+export DISABLE_UPDATES=1
+export DISABLE_INSTALLATION_CHECKS=1
+exec /opt/claude-code/bin/claude "$@"
+EOF
+   chmod 755 "$pkgdir/usr/bin/claude"
+
+   install -Dm644 "$srcdir/cc-legal" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
