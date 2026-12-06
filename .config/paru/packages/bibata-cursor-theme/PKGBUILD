@@ -5,7 +5,7 @@ pkgdesc="Material Based Cursor Theme"
 arch=("any")
 url="https://github.com/neunato/aur-bibata-cursor-theme"
 license=("GPL-3.0-or-later")
-makedepends=("git" "yarn" "python-clickgen>=2.1.8")
+makedepends=("git" "yarn" "python-clickgen")
 conflicts=("bibata-cursor-theme-bin")
 options=("!strip")
 source=("$pkgname::git+$url.git"
