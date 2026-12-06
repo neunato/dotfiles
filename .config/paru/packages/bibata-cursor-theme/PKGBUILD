@@ -1,0 +1,39 @@
+pkgname=bibata-cursor-theme
+pkgver=0
+pkgrel=1
+pkgdesc="Material Based Cursor Theme"
+arch=("any")
+url="https://github.com/neunato/aur-bibata-cursor-theme"
+license=("GPL-3.0-or-later")
+makedepends=("git" "yarn" "python-clickgen>=2.1.8")
+conflicts=("bibata-cursor-theme-bin")
+options=("!strip")
+source=("$pkgname::git+$url.git"
+        "xcursors-only.patch"
+        "modern-ice-only.patch")
+sha256sums=("SKIP"
+            "cc2848d9be9c6ba4b836a11f398ae921d8af6c352fc135d5a5b4581680014ed6"
+            "d3ef66792c7e33a72ac71517f871c38af4e14f69300bbd6dc53cdd8b59414c8f")
+
+pkgver() {
+   cd "$pkgname"
+   git describe --long --abbrev=7 --tags | sed "s/^v//;s/\([^-]*-g\)/r\1/;s/-/./g"
+}
+
+prepare() {
+   cd "$pkgname"
+   git apply "$srcdir/xcursors-only.patch"
+   git apply "$srcdir/modern-ice-only.patch"
+   yarn install
+}
+
+build() {
+   cd "$pkgname"
+   yarn generate
+}
+
+package() {
+   cd "$pkgname"
+   install -d "$pkgdir/usr/share/icons"
+   cp -r themes/Bibata-* "$pkgdir/usr/share/icons/"
+}
