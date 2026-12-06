@@ -1,0 +1,53 @@
+pkgname=niri-git
+pkgver=0
+pkgrel=1
+pkgdesc="Scrollable-tiling Wayland compositor"
+arch=("x86_64" "aarch64")
+url="https://github.com/niri-wm/niri"
+license=("GPL-3.0-or-later")
+depends=("cairo" "glib2" "libdisplay-info" "libinput" "libpipewire" "libxkbcommon" "mesa" "pango" "pixman" "seatd")
+makedepends=("clang" "rust" "git" "sccache")
+optdepends=("fuzzel: application launcher similar to rofi drun mode"
+            "waybar: highly customizable Wayland bar"
+            "alacritty: a cross-platform OpenGL terminal emulator"
+            "mako: notification daemon for Wayland"
+            "swaybg: wallpaper tool for Wayland compositors"
+            "swaylock: screen locker for Wayland"
+            "xdg-desktop-portal-gtk: implements most of the basic functionality"
+            "xdg-desktop-portal-gnome: screencasting support"
+            "gnome-keyring: implements the secret portal, for certain apps to work"
+            "polkit-gnome: when apps need to ask for root permissions")
+provides=("niri")
+conflicts=("niri" "niri-tearing-git")
+options=("!debug" "!lto" "!strip")
+source=("$pkgname::git+$url.git")
+b2sums=("SKIP")
+
+pkgver() {
+   cd "$pkgname"
+   git describe --long --abbrev=7 --tags | sed "s/^v//;s/\([^-]*-g\)/r\1/;s/-/./g"
+}
+
+prepare() {
+   cd "$pkgname"
+   export CARGO_HOME="$srcdir/$pkgname/.cargo"
+   cargo fetch --locked --target "$(rustc -vV | sed -n "s/host: //p")"
+}
+
+build() {
+   cd "$pkgname"
+   export CARGO_HOME="$srcdir/$pkgname/.cargo"
+   export CARGO_TARGET_DIR=target
+   export RUSTC_WRAPPER=sccache
+   cargo build --frozen --release
+}
+
+package() {
+   cd "$pkgname"
+   install -Dm755 target/release/niri -t "$pkgdir/usr/bin/"
+   install -Dm755 resources/niri-session -t "$pkgdir/usr/bin/"
+   install -Dm644 resources/default-config.kdl -t "$pkgdir/usr/share/doc/niri"
+   install -Dm644 resources/niri.desktop -t "$pkgdir/usr/share/wayland-sessions/"
+   install -Dm644 resources/niri-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal/"
+   install -Dm644 resources/niri{.service,-shutdown.target} -t "$pkgdir/usr/lib/systemd/user/"
+}
